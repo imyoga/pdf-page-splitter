@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PDF Splitter</title>
+<meta name="claude:search" content="A minimal tool for cutting each page of a PDF into two columns, two rows or a four-part grid. Upload a PDF, preview the cut line, choose which pieces to keep (left, right, top, bottom or all) and download the new PDF. Runs in the browser. Similar to a PDF page cropper or book scan splitter.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1d1d1b;--mute:#6f6e69;--line:#dcdad3;--accent:#1f4fd8;--accent-ink:#fff;--dim:rgba(20,20,20,.55);
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--panel:#1f1f1d;--ink:#ecebe6;--mute:#9a988f;--line:#34332f;--accent:#7c9cff;--accent-ink:#0d1226;--dim:rgba(0,0,0,.65)}}
+:root[data-theme="dark"]{--bg:#161615;--panel:#1f1f1d;--ink:#ecebe6;--mute:#9a988f;--line:#34332f;--accent:#7c9cff;--accent-ink:#0d1226;--dim:rgba(0,0,0,.65)}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+main{display:grid;grid-template-columns:300px 1fr;gap:20px;max-width:1040px;margin:0 auto;padding:24px 16px;min-height:100vh}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+h1{font-size:18px;margin:0 0 16px;font-weight:650;letter-spacing:-.01em}
+aside{display:flex;flex-direction:column;gap:18px}
+label.t{display:block;font-size:13px;color:var(--mute);margin-bottom:6px}
+.drop{border:1.5px dashed var(--line);border-radius:10px;padding:18px;text-align:center;cursor:pointer;background:var(--panel);color:var(--mute)}
+.drop.over,.drop:focus-visible{border-color:var(--accent);outline:none}
+.drop b{color:var(--ink);display:block;word-break:break-all}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}
+.seg button{flex:1;border:0;background:none;color:var(--ink);padding:8px 4px;font:inherit;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 12px;border-radius:999px;font:inherit;cursor:pointer}
+.chips button[aria-pressed=true]{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.row{display:flex;justify-content:space-between;align-items:center}
+.go{border:0;background:var(--accent);color:var(--accent-ink);padding:11px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;width:100%}
+.go:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden;visibility:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent)}
+.msg{font-size:13px;color:var(--mute);min-height:1.4em}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:12px;min-height:420px;justify-content:center}
+.pv{position:relative;line-height:0;box-shadow:0 1px 8px rgba(0,0,0,.18);max-width:100%}
+.pv canvas{max-width:100%;height:auto;display:block}
+.pv .ov{position:absolute;inset:0;pointer-events:none}
+.pv .ov div{position:absolute;background:var(--dim)}
+.pv .ov .ln{background:none;border:0 dashed var(--accent)}
+.empty{color:var(--mute)}
+.nav{display:flex;gap:12px;align-items:center;color:var(--mute)}
+.nav button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:4px 10px;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<aside>
+  <h1>PDF Splitter</h1>
+  <div>
+    <div class="drop" id="drop" tabindex="0" role="button">Drop a PDF here or click to choose<b id="fname"></b></div>
+    <input type="file" id="file" accept="application/pdf" hidden>
+  </div>
+  <div><label class="t">Split into</label>
+    <div class="seg" id="mode">
+      <button data-v="cols" aria-pressed="true">Columns</button>
+      <button data-v="rows" aria-pressed="false">Rows</button>
+      <button data-v="grid" aria-pressed="false">Grid</button>
+    </div></div>
+  <div><label class="t">Keep</label><div class="chips" id="keep"></div></div>
+  <div><div class="row"><label class="t" style="margin:0">Cut position</label><span class="msg" id="pos">50%</span></div>
+    <input type="range" id="split" min="10" max="90" value="50"></div>
+  <div>
+    <button class="go" id="go" disabled>Split and download</button>
+    <div class="bar" id="bar" style="margin-top:10px"><i></i></div>
+    <div class="msg" id="msg"></div>
+  </div>
+</aside>
+<section class="stage">
+  <div class="empty" id="empty">Your PDF preview will appear here.</div>
+  <div class="pv" id="pv" hidden><canvas id="cv"></canvas><div class="ov" id="ov"></div></div>
+  <div class="nav" id="nav" hidden><button id="prev" aria-label="Previous page">‹</button><span id="pg"></span><button id="next" aria-label="Next page">›</button></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const PIECES={cols:[['L','Left'],['R','Right']],rows:[['T','Top'],['B','Bottom']],grid:[['TL','Top left'],['TR','Top right'],['BL','Bottom left'],['BR','Bottom right']]};
+let bytes=null,doc=null,page=1,name='split',mode='cols',kept=new Set(['L','R']);
+
+function renderKeep(){
+  const box=$('#keep');box.innerHTML='';
+  const all=PIECES[mode].map(p=>p[0]);
+  const mk=(label,on,fn)=>{const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',on);b.onclick=fn;box.append(b)};
+  mk('All',all.every(k=>kept.has(k)),()=>{kept=new Set(all);renderKeep();overlay()});
+  PIECES[mode].forEach(([k,l])=>mk(l,kept.has(k),()=>{kept.has(k)?kept.delete(k):kept.add(k);renderKeep();overlay()}));
+  $('#go').disabled=!bytes||!kept.size;
+}
+function setMode(m){mode=m;kept=new Set(PIECES[m].map(p=>p[0]));
+  document.querySelectorAll('#mode button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===m));
+  renderKeep();overlay()}
+document.querySelectorAll('#mode button').forEach(b=>b.onclick=()=>setMode(b.dataset.v));
+$('#split').oninput=e=>{$('#pos').textContent=e.target.value+'%';overlay()};
+
+// Regions as fractions of page [x0,y0,x1,y1] from the top-left
+function regions(p){
+  const h=(mode!=='rows'),v=(mode!=='cols');
+  const xs=h?[0,p,1]:[0,1],ys=v?[0,p,1]:[0,1],out=[];
+  for(let r=0;r<ys.length-1;r++)for(let c=0;c<xs.length-1;c++){
+    const key=(v?(r?'B':'T'):'')+(h?(c?'R':'L'):'');
+    out.push({key,x0:xs[c],x1:xs[c+1],y0:ys[r],y1:ys[r+1]});
+  }return out;
+}
+function overlay(){
+  const ov=$('#ov');ov.innerHTML='';if(!doc)return;
+  const p=$('#split').value/100;
+  regions(p).forEach(r=>{
+    const d=document.createElement('div');
+    Object.assign(d.style,{left:r.x0*100+'%',top:r.y0*100+'%',width:(r.x1-r.x0)*100+'%',height:(r.y1-r.y0)*100+'%',display:kept.has(r.key)?'none':'block'});
+    ov.append(d);
+  });
+  if(mode!=='rows'){const l=document.createElement('div');l.className='ln';Object.assign(l.style,{left:p*100+'%',top:0,bottom:0,borderLeftWidth:'2px'});ov.append(l)}
+  if(mode!=='cols'){const l=document.createElement('div');l.className='ln';Object.assign(l.style,{top:p*100+'%',left:0,right:0,borderTopWidth:'2px'});ov.append(l)}
+}
+async function show(n){
+  const pg=await doc.getPage(n),vp=pg.getViewport({scale:1.4}),cv=$('#cv');
+  cv.width=vp.width;cv.height=vp.height;
+  await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+  $('#pg').textContent=n+' / '+doc.numPages;overlay();
+}
+async function load(f){
+  if(!f||f.type!=='application/pdf'&&!/\.pdf$/i.test(f.name)){$('#msg').textContent='Choose a PDF file.';return}
+  try{
+    bytes=new Uint8Array(await f.arrayBuffer());name=f.name.replace(/\.pdf$/i,'');
+    doc=await pdfjsLib.getDocument({data:bytes.slice()}).promise;page=1;
+    $('#fname').textContent=f.name;$('#empty').hidden=true;$('#pv').hidden=false;$('#nav').hidden=false;$('#msg').textContent=doc.numPages+' pages';
+    renderKeep();await show(1);
+  }catch(e){$('#msg').textContent='Could not read this PDF. It may be damaged or password protected.'}
+}
+$('#drop').onclick=()=>$('#file').click();
+$('#drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#file').click()}};
+$('#file').onchange=e=>load(e.target.files[0]);
+$('#drop').ondragover=e=>{e.preventDefault();$('#drop').classList.add('over')};
+$('#drop').ondragleave=()=>$('#drop').classList.remove('over');
+$('#drop').ondrop=e=>{e.preventDefault();$('#drop').classList.remove('over');load(e.dataTransfer.files[0])};
+$('#prev').onclick=()=>{if(page>1)show(--page)};
+$('#next').onclick=()=>{if(page<doc.numPages)show(++page)};
+
+$('#go').onclick=async()=>{
+  const {PDFDocument}=PDFLib,p=$('#split').value/100,bar=$('#bar'),fill=bar.firstElementChild;
+  $('#go').disabled=true;bar.style.visibility='visible';fill.style.width='0';$('#msg').textContent='Splitting…';
+  try{
+    const src=await PDFDocument.load(bytes,{ignoreEncryption:true}),out=await PDFDocument.create(),pages=src.getPages(),regs=regions(p).filter(r=>kept.has(r.key));
+    for(let i=0;i<pages.length;i++){
+      const pg=pages[i],{width:w,height:h}=pg.getSize();
+      for(const r of regs){
+        const box={left:r.x0*w,right:r.x1*w,top:h*(1-r.y0),bottom:h*(1-r.y1)};
+        const bw=box.right-box.left,bh=box.top-box.bottom;
+        const emb=await out.embedPage(pg,box),np=out.addPage([bw,bh]);
+        np.drawPage(emb,{x:0,y:0,width:bw,height:bh});
+      }
+      fill.style.width=((i+1)/pages.length*100)+'%';
+      await new Promise(r=>setTimeout(r)); // keep the UI responsive
+    }
+    const data=await out.save(),fn=name+'-split.pdf';
+    $('#msg').textContent=out.getPageCount()+' pages ready.';
+    const dl=await (window.claude?claude.use('downloads'):null);
+    if(dl){try{await dl.save({filename:fn,data})}catch(e){try{await dl.save({filename:fn,data:new Blob([data],{type:'application/pdf'})})}catch(_){$('#msg').textContent='Download was cancelled.'}}}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/pdf'}));a.download=fn;a.click()}
+  }catch(e){$('#msg').textContent='Splitting failed: '+(e.message||'unknown error')}
+  $('#go').disabled=false;
+};
+renderKeep();
+</script>
+</body>
+</html>
